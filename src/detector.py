@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import multiprocessing as mp
+import os
 import pickle
 import time
 from collections import deque
@@ -646,6 +647,51 @@ class OnlineAnomalySystem:
         self._warmup_threshold: Optional[float] = None
         self.step_count: int = 0
         self._alarm_streak: List[float] = []
+        self._multi_prev: Dict[str, float] = {}
+        self._multi_stats: Dict[str, _OnlineWindowStats] = {}
+
+    def _extract_features_and_scalar(self, x: Dict[str, float]) -> Tuple[float, Dict[str, float], Optional[float]]:
+        """
+        Support both univariate (`{"value": v}`) and multivariate (`{"s1": v1, "s2": v2, ...}`)
+        sensor payloads. Returns (scalar_proxy, hst_feature_dict, optional_multivariate_z).
+        """
+        if len(x) == 1 or ("value" in x and len(x) == 1):
+            val = float(x.get("value", next(iter(x.values()))))
+            prev_val = self.value_window[-1] if self.value_window else val
+            return val, {"value": val, "roc": val - prev_val}, None
+
+        # Multivariate telemetry: compute per-channel ROC and diagonal normalized L2 z-deviation
+        features: Dict[str, float] = {}
+        z_sq_sum = 0.0
+        z_count = 0
+        vals: List[float] = []
+        for k, raw_v in x.items():
+            fv = float(raw_v)
+            vals.append(fv)
+            prev_v = self._multi_prev.get(k, fv)
+            features[k] = fv
+            features[f"{k}_roc"] = fv - prev_v
+            st_k = self._multi_stats.get(k)
+            if st_k is None:
+                st_k = _OnlineWindowStats(self.value_window.maxlen or 30)
+                self._multi_stats[k] = st_k
+            if len(st_k) >= self.min_values_for_z:
+                sd_k = max(st_k.std, self.baseline_std_floor)
+                z_sq_sum += ((fv - st_k.mean) / sd_k) ** 2
+                z_count += 1
+        scalar_val = float(sum(vals) / max(len(vals), 1))
+        multi_z = math.sqrt(z_sq_sum / z_count) if z_count > 0 else None
+        return scalar_val, features, multi_z
+
+    def _update_multivariate_stats(self, x: Dict[str, float]) -> None:
+        if len(x) <= 1:
+            return
+        for k, raw_v in x.items():
+            fv = float(raw_v)
+            self._multi_prev[k] = fv
+            st_k = self._multi_stats.get(k)
+            if st_k is not None:
+                st_k.append(fv)
 
     def _compute_score_parts(self, val: float, hst_raw: float) -> Tuple[float, float]:
         if len(self.value_window) >= self.min_values_for_z:
@@ -786,23 +832,25 @@ class OnlineAnomalySystem:
 
     def step(self, x: Dict[str, float], timestamp: str | float | None = None) -> dict:
         t0 = time.perf_counter()
-        val = float(x.get("value", next(iter(x.values()))))
+        val, features, multi_z = self._extract_features_and_scalar(x)
 
         if self.threshold is None and len(self._value_stats) > 0:
             self.baseline_mean = self._value_stats.mean
             self.baseline_std = max(self._value_stats.std, self.baseline_std_floor)
 
-        prev_val = self.value_window[-1] if self.value_window else val
-        features = {"value": val, "roc": val - prev_val}
-
         # 1. Test (Score) first - Prequential evaluation
         hst_score = float(self.hst.score_one(features))
-        score, z_norm = self._compute_score_parts(val, hst_score)
+        if multi_z is not None:
+            z_norm = 1.0 - math.exp(-self.z_decay * multi_z)
+            score = float(self.hst_weight * hst_score + (1.0 - self.hst_weight) * z_norm)
+        else:
+            score, z_norm = self._compute_score_parts(val, hst_score)
 
         # 2. Warm-up handling
         if self.threshold is None:
             self.value_window.append(val)
             self._value_stats.append(val)
+            self._update_multivariate_stats(x)
             self.init_values.append(val)
             self.init_scores.append(score)
             self.score_window.append(score)
@@ -868,18 +916,40 @@ class OnlineAnomalySystem:
                 self.value_window.extend(recent_vals)
                 self._value_stats.extend(recent_vals)
                 self.baseline_std = self._effective_std()
-            adapted_score = self._compute_composite_score(val, hst_score)
-            self.score_window.append(adapted_score)
-            self._score_stats.append(adapted_score)
-            self.pot_window.append(adapted_score)
-            recent_scores = list(self.score_window)[-max(self.post_drift_min_scores, len(recent_vals)) :]
-            if recent_scores:
-                self._update_threshold(recent_scores)
+                # Re-score the recent post-drift regime values against the new baseline
+                # so inflated pre-drift scores do not artificially spike the post-drift threshold.
+                recal_tail = recent_vals[-max(self.post_drift_min_scores, min(len(recent_vals), 24)) :]
+                recal_scores: List[float] = []
+                prev_rv = recal_tail[0]
+                is_uni = len(x) <= 1
+                for rv in recal_tail:
+                    frv = float(rv)
+                    hs_rv = (
+                        float(self.hst.score_one({"value": frv, "roc": frv - prev_rv}))
+                        if is_uni
+                        else hst_score
+                    )
+                    recal_scores.append(self._compute_composite_score(frv, hs_rv))
+                    prev_rv = frv
+                self.score_window.clear()
+                self._score_stats.clear()
+                self.score_window.extend(recal_scores)
+                self._score_stats.extend(recal_scores)
+                self._update_threshold(recal_scores)
+            else:
+                adapted_score = self._compute_composite_score(val, hst_score)
+                self.score_window.append(adapted_score)
+                self._score_stats.append(adapted_score)
+                self.pot_window.append(adapted_score)
+                recent_scores = list(self.score_window)[-max(self.post_drift_min_scores, len(recent_vals)) :]
+                if recent_scores:
+                    self._update_threshold(recent_scores)
 
         # 5. Train (Learn) - update baseline statistics from active regime window
         if not alarm:
             self.value_window.append(val)
             self._value_stats.append(val)
+            self._update_multivariate_stats(x)
             self._record_normal_score(score)
             if self.adaptive and len(self.adwin.window) >= self.min_values_for_z:
                 self.baseline_mean = float(sum(self.adwin.window) / len(self.adwin.window))
@@ -1252,8 +1322,11 @@ def evaluate_combination_matrix(
         for tm in THRESHOLD_METHODS
     ]
     if parallel and len(vals_arr) >= 2000 and "fork" in mp.get_all_start_methods():
+        max_workers = min(len(tasks), max(2, os.cpu_count() or 4))
         try:
-            with ProcessPoolExecutor(mp_context=mp.get_context("fork")) as pool:
+            with ProcessPoolExecutor(
+                max_workers=max_workers, mp_context=mp.get_context("fork")
+            ) as pool:
                 return list(pool.map(_eval_single_combination, tasks))
         except Exception:
             pass

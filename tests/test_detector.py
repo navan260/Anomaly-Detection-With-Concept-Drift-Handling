@@ -187,3 +187,25 @@ def test_combination_matrix_evaluates_all_pairs():
     adwin_fps = [r["False Alarms"] for r in rows if r["drift_key"] == "adwin"]
     nodrift_fps = [r["False Alarms"] for r in rows if r["drift_key"] == "none"]
     assert max(adwin_fps) < min(nodrift_fps)
+
+
+def test_multivariate_stream_detects_single_channel_fault():
+    """Verify OnlineAnomalySystem handles multi-sensor dicts and catches a single-channel spike."""
+    rng = np.random.default_rng(123)
+    n = 100
+    det = OnlineAnomalySystem(warmup=25, k_sigma=3.0, drift_method="adwin", threshold_method="sliding_gaussian")
+    alarms = []
+    for t in range(n):
+        payload = {
+            "temp": float(50.0 + rng.normal(0.0, 0.3)),
+            "pressure": float(10.0 + rng.normal(0.0, 0.15)),
+            "vibration": float(1.0 + rng.normal(0.0, 0.05)),
+        }
+        if t == 60:
+            payload["vibration"] += 4.5  # single-channel bearing spike
+        out = det.step(payload)
+        if out["alarm"]:
+            alarms.append(t)
+
+    assert 60 in alarms, f"Expected multivariate fault alarm at t=60, got {alarms}"
+    assert len(alarms) <= 3, f"Too many false alarms on stationary multivariate stream: {alarms}"

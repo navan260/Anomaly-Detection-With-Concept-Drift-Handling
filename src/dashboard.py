@@ -83,6 +83,62 @@ st.markdown(
             margin-top: 0.5rem;
             margin-bottom: 1.1rem;
         }
+        .pipeline-strip {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.45rem;
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 10px;
+            padding: 0.55rem 0.9rem;
+            margin-top: 0.35rem;
+            margin-bottom: 0.65rem;
+            font-size: 0.84rem;
+            color: #334155;
+        }
+        .pipeline-step {
+            background: #FFFFFF;
+            border: 1px solid #CBD5E1;
+            border-radius: 6px;
+            padding: 0.24rem 0.6rem;
+            font-weight: 500;
+            color: #0F172A;
+        }
+        .pipeline-step.active {
+            border-color: #2563EB;
+            background: #EFF6FF;
+            color: #1D4ED8;
+        }
+        .pipeline-arrow {
+            color: #94A3B8;
+            font-weight: 700;
+        }
+        .live-hud {
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+            gap: 0.75rem;
+            background: #0F172A;
+            color: #F8FAFC;
+            border-radius: 10px;
+            padding: 0.65rem 1.05rem;
+            margin-bottom: 0.55rem;
+            font-family: "Consolas", "SFMono-Regular", monospace;
+            font-size: 0.85rem;
+        }
+        .hud-badge {
+            padding: 0.2rem 0.6rem;
+            border-radius: 999px;
+            font-weight: 700;
+            font-size: 0.78rem;
+            letter-spacing: 0.03em;
+        }
+        .hud-normal { background: #1E293B; color: #38BDF8; }
+        .hud-drift  { background: #134E4A; color: #2DD4BF; }
+        .hud-alarm  { background: #7F1D1D; color: #FCA5A5; }
+        .hud-warmup { background: #334155; color: #CBD5E1; }
         div[data-testid="stMetric"] {
             background-color: #FFFFFF;
             border: 1px solid #E2E8F0;
@@ -308,7 +364,7 @@ def run_active_stream(
     drift_method: str,
     threshold_method: str,
     cfg: dict,
-    _engine_version: int = 10,
+    _engine_version: int = 11,
 ) -> pd.DataFrame:
     values = df["value"].astype(float).to_numpy()
     timestamps = df["timestamp"].to_numpy()
@@ -354,7 +410,7 @@ def run_full_matrix_and_baselines(
     k_sigma: float,
     adwin_delta: float,
     cfg: dict,
-    _engine_version: int = 10,
+    _engine_version: int = 11,
 ) -> Tuple[pd.DataFrame, Dict[str, Dict[str, Any]], np.ndarray, float]:
     values = df["value"].astype(float).to_numpy()
     y_true = df["label"].astype(int).to_numpy()
@@ -392,7 +448,7 @@ def run_threshold_trajectories(
     adwin_delta: float,
     drift_method: str,
     cfg: dict,
-    _engine_version: int = 10,
+    _engine_version: int = 11,
 ) -> Dict[str, np.ndarray]:
     values = df["value"].astype(float).to_numpy()
     curves: Dict[str, np.ndarray] = {}
@@ -417,7 +473,7 @@ def run_sensitivity_sweep(
     adwin_delta: float,
     drift_method: str,
     cfg: dict,
-    _engine_version: int = 10,
+    _engine_version: int = 11,
 ) -> pd.DataFrame:
     values = df["value"].astype(float).to_numpy()
     y_true = df["label"].astype(int).to_numpy()
@@ -1052,6 +1108,21 @@ with ctrl_c4:
     st.markdown("<div style='height: 1.72rem'></div>", unsafe_allow_html=True)
     play_clicked = st.button("▶ Replay Live", width="stretch")
 
+st.markdown(
+    f'<div class="pipeline-strip">'
+    f'<span class="pipeline-step">1. Stream xₜ &amp; Δroc</span>'
+    f'<span class="pipeline-arrow">→</span>'
+    f'<span class="pipeline-step">2. Native HST (25×8) + Z-Dev</span>'
+    f'<span class="pipeline-arrow">→</span>'
+    f'<span class="pipeline-step active">3. Threshold: {THRESHOLD_METHODS[threshold_method]}</span>'
+    f'<span class="pipeline-arrow">→</span>'
+    f'<span class="pipeline-step active">4. Drift Monitor: {DRIFT_METHODS[drift_method]}</span>'
+    f'<span class="pipeline-arrow">→</span>'
+    f'<span class="pipeline-step">5. Prequential learn_one()</span>'
+    f'</div>',
+    unsafe_allow_html=True,
+)
+
 preset = SCENARIOS[selected_scenario]
 
 
@@ -1208,15 +1279,35 @@ with tab_stream:
     m4.metric("Drift Adaptations", f"{n_drifts}")
 
     st.write("")
+    hud_slot = st.empty()
     chart_slot = st.empty()
     if play_clicked:
-        frame_ends = np.unique(np.linspace(min(warmup_pts, len(results_df)), len(results_df), 24, dtype=int))
+        frame_ends = np.unique(np.linspace(min(warmup_pts, len(results_df)), len(results_df), 28, dtype=int))
         for end_idx in frame_ends:
+            slice_df = results_df.iloc[:end_idx]
+            cur = slice_df.iloc[-1]
+            if bool(cur["warmup"]):
+                badge_cls, badge_txt = "hud-warmup", "WARM-UP"
+            elif bool(cur["alarm"]):
+                badge_cls, badge_txt = "hud-alarm", "FAULT ALARM"
+            elif bool(cur["drift"]):
+                badge_cls, badge_txt = "hud-drift", "DRIFT ADAPTED"
+            else:
+                badge_cls, badge_txt = "hud-normal", "NORMAL"
+            hud_slot.markdown(
+                f'<div class="live-hud">'
+                f'<span><b>LIVE REPLAY</b> &nbsp;|&nbsp; Step <b>t = {int(cur["step"])}</b> / {len(results_df) - 1}</span>'
+                f'<span>Reading: <b>{float(cur["value"]):.2f} {unit}</b> &nbsp;|&nbsp; Baseline: <b>{float(cur["baseline_mean"]):.2f} ± {float(cur["baseline_std"]):.2f}</b></span>'
+                f'<span>Score: <b>{float(cur["score"]):.3f}</b> / Thr: <b>{float(cur["threshold"]):.3f}</b></span>'
+                f'<span class="hud-badge {badge_cls}">{badge_txt}</span>'
+                f'</div>',
+                unsafe_allow_html=True,
+            )
             chart_slot.plotly_chart(
-                build_single_stream_chart(results_df.iloc[:end_idx], warmup_pts, unit),
+                build_single_stream_chart(slice_df, warmup_pts, unit),
                 width="stretch",
             )
-            time.sleep(0.09)
+            time.sleep(0.08)
     else:
         chart_slot.plotly_chart(
             build_single_stream_chart(results_df, warmup_pts, unit),
@@ -1275,7 +1366,9 @@ with tab_compare:
     )
 
     st.write("")
-    st.markdown("#### Complete Benchmark Table (16 Streaming Combinations + 2 Offline Baselines)")
+    tbl_c1, tbl_c2 = st.columns([3.2, 1.0])
+    with tbl_c1:
+        st.markdown("#### Complete Benchmark Table (16 Streaming Combinations + 2 Offline Baselines)")
     display_cols = [
         "Drift Monitor",
         "Threshold Technique",
@@ -1301,6 +1394,14 @@ with tab_compare:
         ]
     )
     full_table = pd.concat([matrix_df[display_cols], baseline_rows_df[display_cols]], ignore_index=True)
+    with tbl_c2:
+        st.download_button(
+            "⬇ Export Benchmark CSV",
+            data=full_table.to_csv(index=False).encode("utf-8"),
+            file_name=f"benchmark_18_models_{selected_scenario.lower().replace(' ', '_')}.csv",
+            mime="text/csv",
+            width="stretch",
+        )
     st.dataframe(full_table, width="stretch", hide_index=True)
 
     with st.expander("Sensitivity Sweep Across k (All 4 Threshold Techniques)", expanded=False):

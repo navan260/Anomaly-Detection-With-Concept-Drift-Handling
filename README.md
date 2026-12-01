@@ -104,28 +104,30 @@ Evaluated on official [Numenta Anomaly Benchmark (`realKnownCause`)](https://git
   <img src="assets/nab-ambient-drift.svg" alt="NAB Ambient Temperature Benchmark" width="100%"/>
 </p>
 
-| Stream & Detector | Caught | False Alarms ↓ | F1 ↑ | NAB Score ↑ | Latency | Memory |
+| Stream & Detector | Caught | False Alarms ↓ | F1 ↑ | NAB Score ↑ | Mean Delay | Memory |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **NAB Ambient Temp** *(7,267 pts, ~10 °F seasonal drift)* | | | | | | |
-| **🟢 HST + ADWIN (Adaptive)** | **2 / 2** | **65** | **0.957** | **65.3** | **0.26 ms** | **96.2 KB** |
-| 🟢 HST + KSWIN (Adaptive) | 2 / 2 | 69 | 0.955 | 63.3 | 0.26 ms | 95.7 KB |
-| 🟢 HST + Page-Hinkley (Adaptive) | 2 / 2 | 110 | 0.930 | 64.8 | 0.27 ms | 96.4 KB |
-| ⚪ Plain HST *(No Drift Adapt)* | 2 / 2 | 293 | 0.832 | 76.2 | 0.11 ms | 93.4 KB |
-| 🔴 Static Isolation Forest | 2 / 2 | 1,329 | 0.522 | 24.3 | 4.53 ms | 707.2 KB |
-| 🔴 Static One-Class SVM | 2 / 2 | 2,290 | 0.388 | 0.0 | 0.27 ms | 4.0 KB |
+| **🟢 ADWIN + Sliding k-σ (Adaptive)** | **2 / 2** | **148** | **0.908** | **81.1** | **49.0** | **96.9 KB** |
+| 🟢 ADWIN + EWMA (Adaptive) | 2 / 2 | 157 | 0.902 | 79.3 | 44.5 | 96.9 KB |
+| 🟢 KSWIN + POT / EVT Tail Quantile | 2 / 2 | 203 | 0.877 | 78.7 | 49.0 | 96.7 KB |
+| 🟢 Page-Hinkley + POT / EVT Tail Quantile | 2 / 2 | 120 | 0.924 | 61.8 | 239.0 | 97.1 KB |
+| ⚪ Plain HST *(No Drift Adapt, Sliding k-σ)* | 2 / 2 | 293 | 0.832 | 76.2 | 89.0 | 94.1 KB |
+| 🔴 Static Isolation Forest | 2 / 2 | 1,329 | 0.522 | 24.3 | 84.0 | 707.0 KB |
+| 🔴 Static One-Class SVM | 2 / 2 | 2,290 | 0.388 | 0.0 | 84.0 | 4.1 KB |
 | **NAB Machine Temp** *(22,695 pts)* | | | | | | |
-| **🟢 HST + Page-Hinkley (Adaptive)** | **4 / 4** | **509** | **0.899** | **69.9** | **0.12 ms** | **95.9 KB** |
-| 🟢 HST + KSWIN (Adaptive) | 4 / 4 | 544 | 0.893 | 65.3 | 0.12 ms | 95.5 KB |
-| **🟢 HST + ADWIN (Adaptive)** | **4 / 4** | **579** | **0.887** | **63.9** | **0.15 ms** | **96.1 KB** |
-| ⚪ Plain HST *(No Drift Adapt)* | 4 / 4 | 1,717 | 0.725 | 49.9 | 0.10 ms | 93.4 KB |
-| 🔴 Static Isolation Forest | 4 / 4 | 5,205 | 0.466 | 0.0 | 5.64 ms | 745.5 KB |
-| 🔴 Static One-Class SVM | 4 / 4 | 8,785 | 0.341 | 0.0 | 0.26 ms | 4.1 KB |
+| **🟢 KSWIN + POT / EVT Tail Quantile** | **4 / 4** | **550** | **0.892** | **70.5** | **—** | **96.5 KB** |
+| 🟢 ADWIN + POT / EVT Tail Quantile | 4 / 4 | 611 | 0.881 | 69.0 | — | 96.7 KB |
+| 🟢 Page-Hinkley + EWMA (Adaptive) | 4 / 4 | 491 | 0.902 | 66.6 | — | 97.1 KB |
+| ⚪ Plain HST *(No Drift Adapt, Sliding k-σ)* | 4 / 4 | 1,717 | 0.725 | 49.9 | 3.0 | 94.1 KB |
+| 🔴 Static Isolation Forest | 4 / 4 | 5,205 | 0.466 | 0.0 | 0.0 | 745.3 KB |
+| 🔴 Static One-Class SVM | 4 / 4 | 8,785 | 0.341 | 0.0 | 0.0 | 4.1 KB |
 | **NAB CPU Utilization** *(18,050 pts)* | | | | | | |
-| **🟢 HST + Page-Hinkley (Adaptive)** | **1 / 1** | **1,168** | **0.720** | **67.5** | **0.18 ms** | **97.4 KB** |
-| 🟢 HST + ADWIN / KSWIN (Adaptive) | 1 / 1 | 1,221 | 0.711 | 66.2 | 0.17–0.33 ms | ~97 KB |
-| ⚪ Plain HST *(No Drift Adapt)* | 1 / 1 | 1,243 | 0.707 | 65.3 | 0.24 ms | 93.4 KB |
-| 🔴 Static One-Class SVM | 1 / 1 | 1,422 | 0.678 | 61.9 | 0.11 ms | 3.9 KB |
-| 🔴 Static Isolation Forest | 1 / 1 | 1,725 | 0.635 | 58.1 | 1.99 ms | 455.0 KB |
+| **🟢 ADWIN + POT / EVT Tail Quantile** | **1 / 1** | **172** 🏆 | **0.946** 🏆 | **92.6** 🏆 | **92.0** | **98.0 KB** |
+| 🟢 KSWIN + POT / EVT Tail Quantile | 1 / 1 | 176 | 0.945 | 92.4 | 92.0 | 97.7 KB |
+| 🟢 Page-Hinkley + POT / EVT Tail Quantile | 1 / 1 | 187 | 0.941 | 92.0 | 92.0 | 98.1 KB |
+| ⚪ Plain HST *(No Drift Adapt, Sliding k-σ)* | 1 / 1 | 1,243 | 0.707 | 65.3 | 8.0 | 94.1 KB |
+| 🔴 Static One-Class SVM | 1 / 1 | 1,422 | 0.678 | 61.9 | 8.0 | 3.9 KB |
+| 🔴 Static Isolation Forest | 1 / 1 | 1,725 | 0.635 | 58.1 | 8.0 | 454.8 KB |
 
 ### Controlled Drift Stress-Tests *(N = 180, all real faults caught)*
 
